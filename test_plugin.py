@@ -5,6 +5,7 @@ so the tests need no network. Address validation is also exercised
 through the real program on stdin/stdout.
 """
 
+import io
 import json
 import subprocess
 import sys
@@ -28,6 +29,7 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <description>&lt;p&gt;All about &lt;b&gt;tea&lt;/b&gt;.&lt;/p&gt;</description>
       <guid>episode-42</guid>
       <enclosure url="https://cdn.example.com/tea.mp3" type="audio/mpeg"/>
+      <podcast:transcript url="https://cdn.example.com/tea/transcript" type="text/html"/>
       <podcast:transcript url="https://cdn.example.com/tea.srt" type="application/srt"/>
       <itunes:duration>1:02:03</itunes:duration>
     </item>
@@ -35,6 +37,8 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <title>Coffee Basics</title>
       <description>Beans and brewing.</description>
       <enclosure url="https://cdn.example.com/coffee.mp3" type="audio/mpeg"/>
+      <podcast:transcript url="https://cdn.example.com/coffee-es.vtt" type="text/vtt" language="es"/>
+      <podcast:transcript url="https://cdn.example.com/coffee-en.vtt" type="text/vtt" language="en-us"/>
       <itunes:duration>12:30</itunes:duration>
     </item>
     <item>
@@ -67,10 +71,13 @@ def run_plugin(request):
 
 
 class PodcastRssPluginTest(unittest.TestCase):
-    def search(self, query=""):
-        with mock.patch.object(plugin, "_fetch", return_value=FAKE_FEED) as fetch:
+    def search(self, query="", language=""):
+        with mock.patch.object(
+            plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)
+        ) as fetch:
             reply = plugin.search(
-                {"query": query, "settings": {"feedUrl": FEED_URL}}
+                {"query": query, "language": language,
+                 "settings": {"feedUrl": FEED_URL}}
             )
         fetch.assert_called_once_with(FEED_URL)  # one source only
         return reply
@@ -93,7 +100,8 @@ class PodcastRssPluginTest(unittest.TestCase):
         self.assertEqual(tea["duration"], 3723)
         coffee = reply["episodes"][1]
         self.assertEqual(coffee["id"], coffee["audioUrl"])  # no guid
-        self.assertEqual(coffee["subtitleUrl"], "")
+        self.assertEqual(coffee["subtitleUrl"],
+                         "https://cdn.example.com/coffee-es.vtt")
         self.assertEqual(coffee["duration"], 750)
 
     def test_search_filters_by_query(self):
@@ -102,13 +110,13 @@ class PodcastRssPluginTest(unittest.TestCase):
         self.assertEqual(self.search("no such topic")["episodes"], [])
 
     def test_resolve(self):
-        with mock.patch.object(plugin, "_fetch", return_value=FAKE_FEED):
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)):
             reply = plugin.resolve(
                 {"id": "episode-42", "settings": {"feedUrl": FEED_URL}}
             )
         self.assertTrue(reply["ok"])
         self.assertEqual(reply["episode"]["title"], "History of Tea")
-        with mock.patch.object(plugin, "_fetch", return_value=FAKE_FEED):
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)):
             with self.assertRaises(plugin.PodcastError):
                 plugin.resolve({"id": "gone", "settings": {"feedUrl": FEED_URL}})
 
@@ -138,12 +146,12 @@ class PodcastRssPluginTest(unittest.TestCase):
             b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x "boom">]>'
             b"<rss><channel></channel></rss>"
         )
-        with mock.patch.object(plugin, "_fetch", return_value=evil):
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(evil)):
             with self.assertRaises(plugin.PodcastError):
                 plugin.search({"query": "", "settings": {"feedUrl": FEED_URL}})
 
     def test_bad_xml_and_caps(self):
-        with mock.patch.object(plugin, "_fetch", return_value=b"not xml"):
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(b"not xml")):
             with self.assertRaises(plugin.PodcastError):
                 plugin.search({"query": "", "settings": {"feedUrl": FEED_URL}})
         items = "".join(
@@ -153,11 +161,109 @@ class PodcastRssPluginTest(unittest.TestCase):
             for i in range(600)
         )
         big = ("<rss><channel>%s</channel></rss>" % items).encode()
-        with mock.patch.object(plugin, "_fetch", return_value=big):
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(big)):
             reply = plugin.search(
                 {"query": "", "settings": {"feedUrl": FEED_URL}}
             )
         self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
+
+    def test_transcript_language_and_html_refused(self):
+        # HTML transcript (no timings) is never a subtitle; the SRT
+        # after it is. With a learning language, its VTT wins.
+        tea = self.search()["episodes"][0]
+        self.assertEqual(tea["subtitleUrl"], "https://cdn.example.com/tea.srt")
+        coffee = self.search(language="en")["episodes"][1]
+        self.assertEqual(coffee["subtitleUrl"],
+                         "https://cdn.example.com/coffee-en.vtt")
+
+    def test_large_archive_feed_stops_early(self):
+        # A decade-long archive feed is many megabytes: listing must
+        # stop after the newest items, not refuse or read it all.
+        items = "".join(
+            "<item><title>Ep %d</title><guid>g%d</guid>"
+            "<description>%s</description>"
+            '<enclosure url="https://cdn.example.com/%d.mp3" '
+            'type="audio/mpeg"/></item>' % (i, i, "notes " * 400, i)
+            for i in range(3000)
+        )
+        big = ("<rss><channel>%s</channel></rss>" % items).encode()
+        self.assertGreater(len(big), 2 * 1024 * 1024)  # old cap refused this
+        read = []
+        inner = io.BytesIO(big)
+
+        class Tracking:
+            def read(self, n=-1):
+                chunk = inner.read(n)
+                read.append(len(chunk))
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch.object(plugin, "_open_feed", return_value=Tracking()):
+            reply = plugin.search(
+                {"query": "", "settings": {"feedUrl": FEED_URL}}
+            )
+        self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
+        self.assertEqual(reply["episodes"][0]["title"], "Ep 0")
+        self.assertLess(sum(read), len(big))  # archive not downloaded
+
+    def test_duration_forms(self):
+        for raw, want in (("3723", 3723), ("3723.9", 3723),
+                          ("62:03", 3723), ("1:02:03.5", 3723), ("", 0)):
+            feed = (
+                "<rss xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">"
+                "<channel><item><title>T</title>"
+                '<enclosure url="https://cdn.example.com/a.mp3" type="audio/mpeg"/>'
+                "<itunes:duration>%s</itunes:duration>"
+                "</item></channel></rss>" % raw
+            ).encode()
+            with mock.patch.object(
+                plugin, "_open_feed", side_effect=lambda url, f=feed: io.BytesIO(f)
+            ):
+                reply = plugin.search(
+                    {"query": "", "settings": {"feedUrl": FEED_URL}}
+                )
+            self.assertEqual(reply["episodes"][0]["duration"], want, raw)
+
+    def test_builtin_feeds_list(self):
+        reply = run_plugin({"action": "feeds"})
+        self.assertTrue(reply["ok"])
+        feeds = reply["feeds"]
+        self.assertGreaterEqual(len(feeds), 8)
+        ids = [f["id"] for f in feeds]
+        self.assertEqual(len(ids), len(set(ids)))
+        for feed in feeds:
+            self.assertTrue(feed["name"])
+            self.assertNotIn("feedUrl", feed)  # addresses stay in the add-on
+        # Every built-in address is a plain https feed address.
+        for feed in plugin.BUILTIN_FEEDS:
+            self.assertEqual(plugin._https_url(feed["feedUrl"]), feed["feedUrl"])
+
+    def test_builtin_feed_search_and_custom_still_works(self):
+        builtin = plugin.BUILTIN_FEEDS[0]
+        with mock.patch.object(
+            plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)
+        ) as fetch:
+            reply = plugin.search({"query": "", "feedId": builtin["id"]})
+        fetch.assert_called_once_with(builtin["feedUrl"])
+        self.assertTrue(reply["episodes"])
+        # Custom feed from settings, and no feedId (older LangPlayer).
+        for request in (
+            {"query": "", "feedId": "custom", "settings": {"feedUrl": FEED_URL}},
+            {"query": "", "settings": {"feedUrl": FEED_URL}},
+        ):
+            with mock.patch.object(
+                plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)
+            ) as fetch:
+                plugin.search(request)
+            fetch.assert_called_once_with(FEED_URL)
+        # Unknown built-in id is a plain error, never a guessed address.
+        reply = run_plugin({"action": "search", "query": "", "feedId": "nope"})
+        self.assertFalse(reply["ok"])
 
     def test_unknown_action(self):
         self.assertFalse(run_plugin({"action": "explode"})["ok"])
