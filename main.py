@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """Podcast RSS add-on for LangPlayer (plugin type "podcast").
 
-One source only: the single RSS feed whose address the user puts in
-this add-on's settings. It never combines podcast services, never
-searches a podcast directory, and knows about no other feed.
+A small built-in list of common podcasts (language learning first,
+then popular shows) that play with one tap, plus the user's own RSS
+feed from this add-on's settings. One feed is opened at a time; it
+never searches a podcast directory or combines services.
 
 LangPlayer sends one JSON request on stdin and reads one JSON reply
 on stdout, then this program exits -- nothing stays running:
 
     {"action": "setup"}
-    {"action": "search", "query": "history",
+    {"action": "feeds"}
+    {"action": "search", "query": "history", "language": "en",
+     "feedId": "send7"}
+    {"action": "search", "query": "", "feedId": "custom",
      "settings": {"feedUrl": "https://example.com/podcast.xml"}}
-    {"action": "resolve", "id": "episode-42",
-     "settings": {"feedUrl": "https://example.com/podcast.xml"}}
+    {"action": "resolve", "id": "episode-42", "feedId": "send7"}
+
+"feeds" replies {"ok": true, "feeds": [{id, name, description,
+language, category}, ...]} -- the built-in list, no addresses.
+Search/resolve with a built-in "feedId" open that feed; "custom"
+(or no feedId, for older LangPlayer) opens the settings feed.
 
 Search replies {"ok": true, "episodes": [episode, ...]} (an empty
 query lists the feed's episodes, newest first as published).
@@ -22,13 +30,21 @@ Resolve replies {"ok": true, "episode": episode}. An episode is:
      "audioUrl": "https://...", "subtitleUrl": "https://..." or "",
      "duration": 1234}          # seconds, 0 when the feed omits it
 
+"language" (optional) is the language the user is learning; when a
+feed offers timed transcripts (WebVTT/SRT) in several languages, the
+matching one is chosen. HTML/JSON/plain-text transcripts are not
+timed subtitles, so they are never handed to the player as such.
+
 Safety: the feed address and every audio/subtitle address must be
-HTTPS (no plain HTTP, no embedded passwords). The feed download and
-the parsed XML are capped, feeds declaring XML entities are refused,
-and every returned field is capped. LangPlayer still validates the
-episode again before playing it.
+HTTPS (no plain HTTP, no embedded passwords). The feed is parsed as
+it downloads and reading stops after the newest episodes, so a
+long-running podcast's multi-megabyte archive feed still opens
+quickly; the bytes read and every returned field stay capped, and
+feeds declaring XML entities are refused. LangPlayer still
+validates the episode again before playing it.
 """
 
+import gzip
 import hashlib
 import html
 import json
@@ -39,9 +55,16 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-USER_AGENT = "LangPlayer Podcast RSS add-on v1.0.0"
+USER_AGENT = "LangPlayer Podcast RSS add-on v1.0.1"
 TIMEOUT_SECONDS = 20
-MAX_FEED_BYTES = 2 * 1024 * 1024
+# Real archive feeds run to many megabytes (a decade of episodes with
+# show notes), so the cap is on bytes read while looking for the
+# newest MAX_ITEMS_SCANNED episodes -- reading stops there, it does
+# not download the whole archive. 32 MB only bites a feed whose first
+# 500 episodes alone are that large.
+MAX_FEED_BYTES = 32 * 1024 * 1024
+CHUNK_BYTES = 64 * 1024
+HEAD_BYTES = 64 * 1024
 MAX_ITEMS_SCANNED = 500
 MAX_EPISODES = 100
 MAX_ID_CHARS = 200
@@ -54,6 +77,64 @@ MAX_DURATION_SECONDS = 24 * 60 * 60
 ITUNES_NS = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 PODCAST_NS = "{https://podcastindex.org/namespace/1.0}"
 _TAG_RE = re.compile(r"<[^>]*>")
+# Timed-subtitle transcript types the player can actually show.
+_SUBTITLE_TYPES = {
+    "text/vtt": "vtt",
+    "application/vtt": "vtt",
+    "application/srt": "srt",
+    "application/x-subrip": "srt",
+    "text/srt": "srt",
+    "text/x-srt": "srt",
+}
+
+# Built-in common podcasts: language learning first, then popular
+# shows. Every address was checked live (episodes list and play)
+# when added; a feed that stops answering just shows the plain
+# "could not open" message and the user can pick another. Audio is
+# streamed from the publisher, never copied or re-hosted.
+BUILTIN_FEEDS = [
+    {"id": "send7", "name": "Simple English News Daily",
+     "description": "Today's news in clear, simple English, 7 minutes.",
+     "language": "en", "category": "Learn English",
+     "feedUrl": "https://www.spreaker.com/show/4907677/episodes/feed"},
+    {"id": "culips", "name": "Culips Everyday English",
+     "description": "Natural conversations with idioms explained.",
+     "language": "en", "category": "Learn English",
+     "feedUrl": "https://esl.culips.com/feed/podcast/"},
+    {"id": "lukes-english", "name": "Luke's English Podcast",
+     "description": "Fun British English lessons and stories.",
+     "language": "en", "category": "Learn English",
+     "feedUrl": "https://feeds.acast.com/public/shows/62b0ada25c7ea10012f541cb"},
+    {"id": "coffee-break-spanish", "name": "Coffee Break Spanish",
+     "description": "Short Spanish lessons, beginner to advanced.",
+     "language": "es", "category": "Learn Spanish",
+     "feedUrl": "https://feeds.acast.com/public/shows/985e7c00-8945-4e0d-a4da-b93049180ce1"},
+    {"id": "easy-german", "name": "Easy German",
+     "description": "German conversations with native speakers.",
+     "language": "de", "category": "Learn German",
+     "feedUrl": "https://proxyfeed.svmaudio.com/feeds/easygerman/feed.xml"},
+    {"id": "ted-talks-daily", "name": "TED Talks Daily",
+     "description": "Short talks on ideas, science and culture.",
+     "language": "en", "category": "Popular",
+     "feedUrl": "https://feeds.acast.com/public/shows/67587e77c705e441797aff96"},
+    {"id": "stuff-you-should-know", "name": "Stuff You Should Know",
+     "description": "How everyday things work, explained simply.",
+     "language": "en", "category": "Popular",
+     "feedUrl": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/a91018a4-ea4f-4130-bf55-ae270180c327/44710ecc-10bb-48d1-93c7-ae270180c33e/podcast.rss"},
+    {"id": "radiolab", "name": "Radiolab",
+     "description": "Science and curiosity stories.",
+     "language": "en", "category": "Popular",
+     "feedUrl": "https://feeds.simplecast.com/EmVW7VGp"},
+    {"id": "the-changelog", "name": "The Changelog",
+     "description": "Conversations with people who build software.",
+     "language": "en", "category": "Popular",
+     "feedUrl": "https://changelog.com/podcast/feed"},
+    {"id": "linux-unplugged", "name": "Linux Unplugged",
+     "description": "Linux news and discussion every week.",
+     "language": "en", "category": "Popular",
+     "feedUrl": "https://feeds.jupiterbroadcasting.com/lup"},
+]
+CUSTOM_FEED_ID = "custom"
 
 
 class PodcastError(Exception):
@@ -63,6 +144,13 @@ class PodcastError(Exception):
 def _settings(request):
     settings = request.get("settings")
     return settings if isinstance(settings, dict) else {}
+
+
+def _language(request):
+    raw = request.get("language")
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip().lower().replace("_", "-").split("-")[0][:8]
 
 
 def _https_url(value):
@@ -83,11 +171,24 @@ def _https_url(value):
     return url
 
 
-def _feed_url(settings):
+def _builtin_feed(feed_id):
+    for feed in BUILTIN_FEEDS:
+        if feed["id"] == feed_id:
+            return feed
+    return None
+
+
+def _feed_url(settings, feed_id=""):
+    if feed_id and feed_id != CUSTOM_FEED_ID:
+        feed = _builtin_feed(feed_id)
+        if feed is None:
+            raise PodcastError("That podcast is no longer in the list. Pick another.")
+        return feed["feedUrl"]
     raw = settings.get("feedUrl")
     if not isinstance(raw, str) or not raw.strip():
         raise PodcastError(
-            "Add your podcast feed address in this add-on's settings."
+            "Pick a podcast above, or add your own feed address in "
+            "this add-on's settings."
         )
     url = _https_url(raw)
     if not url:
@@ -110,23 +211,24 @@ class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _fetch(url):
+def _open_feed(url):
+    """Open the feed and return a binary stream of its (decoded) bytes.
+
+    The caller reads only as far as it needs and closes the stream.
+    """
     opener = urllib.request.build_opener(_HttpsOnlyRedirects())
     request = urllib.request.Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "application/rss+xml, application/xml, text/xml",
+            # Archive feeds compress ~10x; asking for gzip is the
+            # difference between a 1 MB and a 10 MB download.
+            "Accept-Encoding": "gzip",
         },
     )
     try:
-        with opener.open(request, timeout=TIMEOUT_SECONDS) as reply:
-            if not _https_url(reply.geturl()):
-                raise PodcastError(
-                    "The podcast feed sent LangPlayer to an unsafe "
-                    "address, so it was not opened."
-                )
-            body = reply.read(MAX_FEED_BYTES + 1)
+        reply = opener.open(request, timeout=TIMEOUT_SECONDS)
     except PodcastError:
         raise
     except (urllib.error.URLError, TimeoutError, OSError) as error:
@@ -134,9 +236,16 @@ def _fetch(url):
             "Could not open that podcast feed. Check the address and "
             "your internet, then try again."
         ) from error
-    if len(body) > MAX_FEED_BYTES:
-        raise PodcastError("That podcast feed is too large.")
-    return body
+    if not _https_url(reply.geturl()):
+        reply.close()
+        raise PodcastError(
+            "The podcast feed sent LangPlayer to an unsafe "
+            "address, so it was not opened."
+        )
+    encoding = (reply.headers.get("Content-Encoding") or "").lower()
+    if "gzip" in encoding:
+        return gzip.GzipFile(fileobj=reply)
+    return reply
 
 
 def _text(element, limit):
@@ -152,26 +261,52 @@ def _duration(item):
     if not raw:
         return 0
     try:
-        parts = [int(part) for part in raw.split(":")]
+        # Feeds write 3723, 3723.0, 62:03 and 1:02:03.5 alike.
+        parts = [float(part) for part in raw.split(":")]
     except ValueError:
         return 0
     if not 1 <= len(parts) <= 3 or any(part < 0 for part in parts):
         return 0
-    seconds = 0
+    seconds = 0.0
     for part in parts:
         seconds = seconds * 60 + part
-    return min(seconds, MAX_DURATION_SECONDS)
+    return min(int(seconds), MAX_DURATION_SECONDS)
 
 
-def _subtitle_url(item):
+def _subtitle_url(item, language=""):
+    """The episode's timed-subtitle (WebVTT/SRT) transcript address.
+
+    Podcast-namespace transcripts are often an HTML or JSON page
+    with no timings (e.g. The Changelog); those are not subtitles
+    and must not reach the player. A transcript with no declared
+    type counts only when its address ends in .vtt/.srt.
+    """
+    best_url = ""
+    best_rank = None
     for transcript in item.findall(PODCAST_NS + "transcript"):
         url = _https_url(transcript.get("url") or "")
-        if url:
-            return url
-    return ""
+        if not url:
+            continue
+        kind = (transcript.get("type") or "").split(";")[0].strip().lower()
+        fmt = _SUBTITLE_TYPES.get(kind, "")
+        if not fmt and not kind:
+            path = urllib.parse.urlsplit(url).path.lower()
+            if path.endswith((".vtt", ".srt")):
+                fmt = path.rsplit(".", 1)[-1]
+        if not fmt:
+            continue
+        lang = (transcript.get("language") or "").strip().lower()
+        lang = lang.replace("_", "-").split("-")[0]
+        # Prefer the language being learned, then WebVTT over SRT,
+        # then feed order.
+        rank = (0 if language and lang == language else 1,
+                0 if fmt == "vtt" else 1)
+        if best_rank is None or rank < best_rank:
+            best_url, best_rank = url, rank
+    return best_url
 
 
-def _episode(item):
+def _episode(item, language=""):
     audio_url = ""
     for enclosure in item.findall("enclosure"):
         kind = (enclosure.get("type") or "").lower()
@@ -197,44 +332,110 @@ def _episode(item):
         "title": title,
         "description": description,
         "audioUrl": audio_url,
-        "subtitleUrl": _subtitle_url(item),
+        "subtitleUrl": _subtitle_url(item, language),
         "duration": _duration(item),
     }
 
 
-def _episodes(settings):
-    body = _fetch(_feed_url(settings))
-    # Refuse entity declarations outright: a podcast feed never needs
-    # them, and they are how XML expansion attacks start.
-    lowered = body[:65536].lower()
-    if b"<!doctype" in lowered or b"<!entity" in lowered:
-        raise PodcastError("That podcast feed could not be read safely.")
+def _episodes(settings, language="", feed_id=""):
+    """Episodes from the feed, parsed as it downloads.
+
+    Reading stops once the newest MAX_ITEMS_SCANNED items are in
+    hand instead of downloading a whole multi-megabyte archive.
+    """
+    parser = ET.XMLPullParser(events=("start", "end"))
+    episodes = []
+    seen = set()
+    scanned = 0
+    saw_channel = False
+
+    def drain():
+        nonlocal scanned, saw_channel
+        for event, element in parser.read_events():
+            if event == "start" and element.tag == "channel":
+                saw_channel = True
+            elif event == "end" and element.tag == "item":
+                scanned += 1
+                episode = _episode(element, language)
+                element.clear()
+                if episode is not None and episode["id"] not in seen:
+                    seen.add(episode["id"])
+                    episodes.append(episode)
+                if scanned >= MAX_ITEMS_SCANNED:
+                    return
+
+    total = 0
     try:
-        root = ET.fromstring(body)
+        with _open_feed(_feed_url(settings, feed_id)) as stream:
+            # Buffer the head first: entity declarations are refused
+            # before any of the feed reaches the XML parser (a
+            # podcast feed never needs them, and they are how XML
+            # expansion attacks start). A DOCTYPE must precede the
+            # root element, so the first 64 KB always contain it.
+            pending = []
+            head = b""
+            while len(head) < HEAD_BYTES:
+                chunk = stream.read(CHUNK_BYTES)
+                if not chunk:
+                    break
+                pending.append(chunk)
+                head += chunk
+            lowered = head[:HEAD_BYTES].lower()
+            if b"<!doctype" in lowered or b"<!entity" in lowered:
+                raise PodcastError("That podcast feed could not be read safely.")
+            for chunk in pending:
+                total += len(chunk)
+                if total > MAX_FEED_BYTES:
+                    raise PodcastError("That podcast feed is too large.")
+                parser.feed(chunk)
+                drain()
+                if scanned >= MAX_ITEMS_SCANNED:
+                    break
+            while scanned < MAX_ITEMS_SCANNED:
+                chunk = stream.read(CHUNK_BYTES)
+                if not chunk:
+                    parser.close()
+                    drain()
+                    break
+                total += len(chunk)
+                if total > MAX_FEED_BYTES:
+                    raise PodcastError("That podcast feed is too large.")
+                parser.feed(chunk)
+                drain()
+    except PodcastError:
+        raise
     except ET.ParseError as error:
         raise PodcastError(
             "That address did not return a podcast feed LangPlayer can read."
         ) from error
-    channel = root.find("channel")
-    if channel is None:
+    except (urllib.error.URLError, TimeoutError, OSError, EOFError) as error:
+        raise PodcastError(
+            "Could not open that podcast feed. Check the address and "
+            "your internet, then try again."
+        ) from error
+    if not saw_channel:
         raise PodcastError(
             "That address did not return a podcast feed LangPlayer can read."
         )
-    episodes = []
-    seen = set()
-    for item in channel.findall("item")[:MAX_ITEMS_SCANNED]:
-        episode = _episode(item)
-        if episode is None or episode["id"] in seen:
-            continue
-        seen.add(episode["id"])
-        episodes.append(episode)
     return episodes
+
+
+def _feed_id(request):
+    raw = request.get("feedId")
+    return raw.strip()[:64] if isinstance(raw, str) else ""
+
+
+def feeds(request):
+    return {"ok": True, "feeds": [
+        {key: feed[key] for key in ("id", "name", "description", "language", "category")}
+        for feed in BUILTIN_FEEDS
+    ]}
 
 
 def search(request):
     query = request.get("query")
     query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
-    episodes = _episodes(_settings(request))
+    episodes = _episodes(_settings(request), _language(request), _feed_id(request))
     if query:
         needle = query.lower()
         episodes = [
@@ -251,7 +452,7 @@ def resolve(request):
     episode_id = episode_id.strip() if isinstance(episode_id, str) else ""
     if not episode_id or len(episode_id) > MAX_ID_CHARS:
         raise PodcastError("That episode is no longer available. Search again.")
-    for episode in _episodes(_settings(request)):
+    for episode in _episodes(_settings(request), _language(request), _feed_id(request)):
         if episode["id"] == episode_id:
             return {"ok": True, "episode": episode}
     raise PodcastError("That episode is no longer in the feed. Search again.")
@@ -266,6 +467,8 @@ def main():
     try:
         if action == "setup":
             reply = {"ok": True}
+        elif action == "feeds":
+            reply = feeds(request)
         elif action == "search":
             reply = search(request)
         elif action == "resolve":

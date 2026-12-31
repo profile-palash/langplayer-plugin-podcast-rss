@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.1 - 2026-12-31
+
+- Built-in list of common podcasts, ready with one tap: Simple
+  English News Daily, Culips Everyday English, Luke's English
+  Podcast, Coffee Break Spanish, Easy German, TED Talks Daily,
+  Stuff You Should Know, Radiolab, The Changelog and Linux
+  Unplugged. Your own RSS feed still works as **My own feed**.
+
+- Real archive feeds open now: the feed is parsed as it downloads
+  (gzip when offered) and reading stops after the newest 500
+  episodes. Before, any feed over 2 MB — most long-running
+  podcasts (NPR, Syntax, Huberman Lab, The Changelog, Simplecast
+  shows) — was refused as "too large".
+- Only timed transcripts (WebVTT/SRT) are returned as subtitles.
+  An HTML/JSON transcript page (e.g. The Changelog) was previously
+  handed to the player as a subtitle file and showed nothing.
+- When a feed offers transcripts in several languages, the one
+  matching the request's `language` (the language being learned)
+  is chosen.
+- Durations written as `3723.0` or `1:02:03.5` are read correctly.
+
 ## 1.0.0 - 2026-12-30
 
 - First release: Podcast RSS add-on for LangPlayer (plugin type
