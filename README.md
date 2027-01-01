@@ -86,3 +86,10 @@ python3 make_release.py
 
 MIT — see `LICENSE`. Episodes and subtitles belong to their
 publishers; this add-on only reads the feed you pick.
+
+## Add-on contract
+
+`plugin.json` declares this add-on's category, capabilities,
+languages/hosts, sign-in needs, setup and settings schema version 2
+for LangPlayer's pluggable add-on core. The older fields stay, so
+LangPlayer 0.1.16 keeps working with it.

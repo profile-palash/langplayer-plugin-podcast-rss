@@ -1,1 +1,56 @@
-{"apiVersion": 1, "author": "Palash", "entry": {"file": "main.py", "type": "python"}, "help": "Common podcasts ready with one tap, plus your own RSS feed. One feed at a time; no podcast directory is contacted.", "homepage": "https://github.com/profile-palash/langplayer-plugin-podcast-rss", "hosts": [], "id": "org.langplayer.podcast.rss", "name": "Podcast (RSS feed)", "permissions": ["network"], "settings": [{"default": "", "help": "Your own podcast feed address for My own feed. It must start with https://. Stored on this computer only. The built-in list needs no setting.", "key": "feedUrl", "label": "Podcast feed address", "placeholder": "https://example.com/podcast.xml", "type": "text"}], "type": "podcast", "updateUrl": "https://raw.githubusercontent.com/profile-palash/langplayer-plugin-podcast-rss/main/latest.json", "version": "1.0.1"}
+{
+  "aliases": [],
+  "apiVersion": 1,
+  "authCapability": {
+    "type": "none",
+    "userKey": false
+  },
+  "author": "Palash",
+  "capabilities": [
+    "podcast-source",
+    "rss-feed",
+    "online"
+  ],
+  "category": "Video sources",
+  "entry": {
+    "file": "main.py",
+    "type": "python"
+  },
+  "help": "Common podcasts ready with one tap, plus your own RSS feed. One feed at a time; no podcast directory is contacted.",
+  "homepage": "https://github.com/profile-palash/langplayer-plugin-podcast-rss",
+  "hosts": [
+    "*"
+  ],
+  "id": "org.langplayer.podcast.rss",
+  "languages": [
+    "*"
+  ],
+  "manifestVersion": 2,
+  "name": "Podcast (RSS feed)",
+  "permissions": [
+    "network"
+  ],
+  "replaces": [],
+  "settings": [
+    {
+      "default": "",
+      "help": "Your own podcast feed address for My own feed. It must start with https://. Stored on this computer only. The built-in list needs no setting.",
+      "key": "feedUrl",
+      "label": "Podcast feed address",
+      "placeholder": "https://example.com/podcast.xml",
+      "type": "text",
+      "validation": {
+        "format": "url",
+        "required": false,
+        "schemes": [
+          "https"
+        ]
+      }
+    }
+  ],
+  "settingsSchemaVersion": 2,
+  "setup": true,
+  "type": "podcast",
+  "updateUrl": "https://raw.githubusercontent.com/profile-palash/langplayer-plugin-podcast-rss/main/latest.json",
+  "version": "1.0.2"
+}

@@ -55,7 +55,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-USER_AGENT = "LangPlayer Podcast RSS add-on v1.0.1"
+USER_AGENT = "LangPlayer Podcast RSS add-on v1.0.2"
 TIMEOUT_SECONDS = 20
 # Real archive feeds run to many megabytes (a decade of episodes with
 # show notes), so the cap is on bytes read while looking for the
