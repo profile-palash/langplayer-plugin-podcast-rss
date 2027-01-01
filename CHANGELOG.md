@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Culips Everyday English removed from the built-in list: its
+  feed shows an error.
+
 - Opening a podcast now shows only the latest 10 episodes and
   stops reading the feed there, so channels open faster. Search
   still looks through the newest 500 episodes and returns up to

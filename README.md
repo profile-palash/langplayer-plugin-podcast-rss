@@ -2,8 +2,7 @@
 
 Pick a podcast in LangPlayer and play an episode (plugin type
 `podcast`). A small built-in list of common podcasts is ready with
-one tap — Simple English News Daily, Culips Everyday English,
-Luke's English Podcast, Coffee Break Spanish, Easy German, TED
+one tap — Simple English News Daily, Luke's English Podcast, Coffee Break Spanish, Easy German, TED
 Talks Daily, Stuff You Should Know, Radiolab, The Changelog and
 Linux Unplugged — or use **My own feed** with any RSS feed address
 from this add-on's settings. Episodes play with subtitles when the

@@ -55,6 +55,7 @@ import json
 import re
 import sys
 import urllib.error
+import os
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -102,10 +103,6 @@ BUILTIN_FEEDS = [
      "description": "Today's news in clear, simple English, 7 minutes.",
      "language": "en", "category": "Learn English",
      "feedUrl": "https://www.spreaker.com/show/4907677/episodes/feed"},
-    {"id": "culips", "name": "Culips Everyday English",
-     "description": "Natural conversations with idioms explained.",
-     "language": "en", "category": "Learn English",
-     "feedUrl": "https://esl.culips.com/feed/podcast/"},
     {"id": "lukes-english", "name": "Luke's English Podcast",
      "description": "Fun British English lessons and stories.",
      "language": "en", "category": "Learn English",
@@ -184,7 +181,7 @@ def _builtin_feed(feed_id):
 
 
 def _feed_url(settings, feed_id=""):
-    if feed_id and feed_id != CUSTOM_FEED_ID:
+    if feed_id and feed_id not in (CUSTOM_FEED_ID, "found"):
         feed = _builtin_feed(feed_id)
         if feed is None:
             raise PodcastError("That podcast is no longer in the list. Pick another.")
@@ -457,6 +454,50 @@ def feeds(request):
     ]}
 
 
+def search_feeds(request):
+    """Search podcast channels via LangPlayer's server proxy.
+
+    The Podcast Index key/secret live only on the server (env
+    PODCASTINDEX_API_KEY / PODCASTINDEX_API_SECRET there); this
+    add-on never sees them. Core passes the proxy address in
+    settings.podcastSearchUrl. Without it, search is plainly
+    unavailable and the built-in list still works.
+    """
+    query = request.get("query")
+    query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
+    if not query:
+        return feeds(request)
+    proxy = _settings(request).get("podcastSearchUrl") or os.environ.get(
+        "LANGPLAYER_PODCAST_SEARCH_URL", "")
+    proxy = _https_url(proxy) if isinstance(proxy, str) else ""
+    if not proxy:
+        raise PodcastError("Podcast search is not available yet. "
+                           "Pick a channel from the list.")
+    url = proxy + ("&" if "?" in proxy else "?") + urllib.parse.urlencode({"q": query})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
+                                               "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as reply:
+            data = json.loads(reply.read(512 * 1024))
+    except Exception as error:
+        raise PodcastError("Podcast search could not be reached. "
+                           "Try again in a moment.") from error
+    out = []
+    for feed in (data.get("feeds") or [])[:24]:
+        if not isinstance(feed, dict):
+            continue
+        feed_url = _https_url(feed.get("feedUrl") or feed.get("url") or "")
+        name = str(feed.get("name") or feed.get("title") or "").strip()[:80]
+        if not feed_url or not name:
+            continue
+        out.append({"id": "found", "name": name,
+                    "description": str(feed.get("description") or "").strip()[:200],
+                    "language": str(feed.get("language") or "").strip()[:8],
+                    "category": str(feed.get("category") or "").strip()[:40],
+                    "feedUrl": feed_url})
+    return {"ok": True, "feeds": out}
+
+
 def search(request):
     query = request.get("query")
     query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
@@ -489,6 +530,8 @@ def main():
             reply = {"ok": True}
         elif action == "feeds":
             reply = feeds(request)
+        elif action == "searchFeeds":
+            reply = search_feeds(request)
         elif action == "search":
             reply = search(request)
         elif action == "resolve":
