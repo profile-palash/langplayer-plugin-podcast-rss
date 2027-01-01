@@ -18,9 +18,10 @@
   },
   "help": "Common podcasts ready with one tap, plus your own RSS feed. One feed at a time; no podcast directory is contacted.",
   "homepage": "https://github.com/profile-palash/langplayer-plugin-podcast-rss",
-  "hosts": [
+  "hostPatterns": [
     "*"
   ],
+  "hosts": [],
   "id": "org.langplayer.podcast.rss",
   "languages": [
     "*"
