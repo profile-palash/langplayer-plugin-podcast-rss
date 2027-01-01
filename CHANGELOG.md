@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Built-in common podcast list removed. Default channels are now
+  Apple Podcasts top podcasts (by learning language), search
+  still uses Apple Podcasts, no key needed.
+
 ## 1.0.3 - 2027-01-02
 
 - Podcast search now finds podcasts through Apple Podcasts —

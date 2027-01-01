@@ -1,12 +1,10 @@
 # Podcast (RSS feed) add-on for LangPlayer
 
 Pick a podcast in LangPlayer and play an episode (plugin type
-`podcast`). A small built-in list of common podcasts is ready with
-one tap — Simple English News Daily, Luke's English Podcast, Coffee Break Spanish, Easy German, TED
-Talks Daily, Stuff You Should Know, Radiolab, The Changelog and
-Linux Unplugged — or use **My own feed** with any RSS feed address
-from this add-on's settings. Episodes play with subtitles when the
-feed provides them.
+`podcast`). **Top podcasts** from Apple Podcasts are ready with one
+tap — there is no built-in list to go stale — or use **My own
+feed** with any RSS feed address from this add-on's settings.
+Episodes play with subtitles when the feed provides them.
 
 One feed is opened at a time; audio streams from the publisher.
 Podcast search uses Apple Podcasts search — no key needed. A found podcast plays straight from its RSS feed.
@@ -19,11 +17,11 @@ while this add-on is installed and switched on.
 
 - **Podcast feed address** — your own podcast's RSS feed address,
   starting with `https://`, used by **My own feed**. Stored on your
-  computer only. The built-in list needs no setting.
+  computer only. Top podcasts and search need no setting.
 
 ## Privacy and safety
 
-Podcast search sends only your search words to Apple Podcasts. Only the feed you pick is opened, to list and resolve its
+Top podcasts and podcast search ask Apple Podcasts only for the chart/search words. Only the feed you pick is opened, to list and resolve its
 episodes; the episode audio and subtitles then load from the
 addresses in that feed. The feed, audio and subtitle addresses must
 all be `https://` — plain-HTTP or password-carrying addresses are
@@ -40,13 +38,14 @@ on stdout:
 ```json
 {"action": "setup"}
 {"action": "feeds"}
-{"action": "search", "query": "history", "language": "en", "feedId": "send7"}
+{"action": "search", "query": "history", "language": "en", "feedId": "found", "settings": {"feedUrl": "https://example.com/podcast.xml"}}
 {"action": "search", "query": "", "feedId": "custom", "settings": {"feedUrl": "https://example.com/podcast.xml"}}
-{"action": "resolve", "id": "episode-42", "feedId": "send7"}
+{"action": "resolve", "id": "episode-42", "feedId": "found", "settings": {"feedUrl": "https://example.com/podcast.xml"}}
 ```
 
 Feeds replies `{"ok": true, "feeds": [{id, name, description,
-language, category}, ...]}` — the built-in list, no addresses.
+language, category, feedUrl}, ...]}` — Apple top podcasts for the
+learning language's storefront, cached 6 hours.
 Search replies `{"ok": true, "episodes": [episode, ...]}` — an
 empty query lists only the latest 10 episodes, otherwise episodes
 whose title or description contain the query (searched across the

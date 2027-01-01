@@ -250,40 +250,58 @@ class PodcastRssPluginTest(unittest.TestCase):
                 )
             self.assertEqual(reply["episodes"][0]["duration"], want, raw)
 
-    def test_builtin_feeds_list(self):
-        reply = run_plugin({"action": "feeds"})
-        self.assertTrue(reply["ok"])
-        feeds = reply["feeds"]
-        self.assertGreaterEqual(len(feeds), 8)
-        ids = [f["id"] for f in feeds]
-        self.assertEqual(len(ids), len(set(ids)))
-        for feed in feeds:
-            self.assertTrue(feed["name"])
-            self.assertNotIn("feedUrl", feed)  # addresses stay in the add-on
-        # Every built-in address is a plain https feed address.
-        for feed in plugin.BUILTIN_FEEDS:
-            self.assertEqual(plugin._https_url(feed["feedUrl"]), feed["feedUrl"])
+    def test_top_podcasts_default_no_builtin(self):
+        self.assertFalse(hasattr(plugin, "BUILTIN_FEEDS"))
+        chart = {"feed": {"entry": [
+            {"id": {"attributes": {"im:id": "111"}}},
+            {"id": {"attributes": {"im:id": "222"}}},
+        ]}}
+        lookup = {"results": [
+            {"collectionId": 222, "collectionName": "Second",
+             "feedUrl": "https://example.com/2.xml", "artistName": "B",
+             "primaryGenreName": "News"},
+            {"collectionId": 111, "collectionName": "First",
+             "feedUrl": "https://example.com/1.xml", "artistName": "A",
+             "primaryGenreName": "Comedy"},
+        ]}
+        urls = []
+        def fake_json(url):
+            urls.append(url)
+            return chart if "toppodcasts" in url else lookup
+        with mock.patch.object(plugin, "_top_cache_path",
+                               return_value=Path(tempfile.mkdtemp()) / "top.json"), \
+             mock.patch.object(plugin, "_apple_json", fake_json):
+            reply = plugin.feeds({"language": "en"})
+        # Chart order kept, feedUrl resolved for RSS playback.
+        self.assertEqual([f["name"] for f in reply["feeds"]],
+                         ["First", "Second"])
+        self.assertEqual(reply["feeds"][0]["feedUrl"],
+                         "https://example.com/1.xml")
+        self.assertIn("/us/rss/toppodcasts/", urls[0])
+        self.assertIn("lookup?id=111,222", urls[1])
+        # Apple down: empty list, no crash (search/own feed remain).
+        with mock.patch.object(plugin, "_top_cache_path",
+                               return_value=Path(tempfile.mkdtemp()) / "top.json"), \
+             mock.patch.object(plugin, "_apple_json",
+                               side_effect=OSError("down")):
+            self.assertEqual(plugin.feeds({})["feeds"], [])
 
-    def test_builtin_feed_search_and_custom_still_works(self):
-        builtin = plugin.BUILTIN_FEEDS[0]
-        with mock.patch.object(
-            plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)
-        ) as fetch:
-            reply = plugin.search({"query": "", "feedId": builtin["id"]})
-        fetch.assert_called_once_with(builtin["feedUrl"])
-        self.assertTrue(reply["episodes"])
-        # Custom feed from settings, and no feedId (older LangPlayer).
+    def test_found_and_custom_feed_search(self):
         for request in (
-            {"query": "", "feedId": "custom", "settings": {"feedUrl": FEED_URL}},
+            {"query": "", "feedId": "found",
+             "settings": {"feedUrl": FEED_URL}},
+            {"query": "", "feedId": "custom",
+             "settings": {"feedUrl": FEED_URL}},
             {"query": "", "settings": {"feedUrl": FEED_URL}},
         ):
             with mock.patch.object(
                 plugin, "_open_feed", side_effect=lambda url: io.BytesIO(FAKE_FEED)
             ) as fetch:
-                plugin.search(request)
+                reply = plugin.search(request)
             fetch.assert_called_once_with(FEED_URL)
-        # Unknown built-in id is a plain error, never a guessed address.
-        reply = run_plugin({"action": "search", "query": "", "feedId": "nope"})
+            self.assertTrue(reply["episodes"])
+        # Old built-in id is a plain error, never a guessed address.
+        reply = run_plugin({"action": "search", "query": "", "feedId": "send7"})
         self.assertFalse(reply["ok"])
 
     def test_channel_search_apple_no_key(self):
@@ -323,10 +341,11 @@ class PodcastRssPluginTest(unittest.TestCase):
             with self.assertRaises(plugin.PodcastError) as caught:
                 plugin.search_feeds({"query": "tea"})
         self.assertIn("busy", str(caught.exception))
-        # Empty query = common built-in list, no network.
-        reply = run_plugin({"action": "searchFeeds", "query": ""})
+        # Empty query = Apple top podcasts default.
+        with mock.patch.object(plugin, "feeds",
+                               return_value={"ok": True, "feeds": []}):
+            reply = plugin.search_feeds({"query": ""})
         self.assertTrue(reply["ok"])
-        self.assertGreaterEqual(len(reply["feeds"]), 8)
 
     def test_unknown_action(self):
         self.assertFalse(run_plugin({"action": "explode"})["ok"])

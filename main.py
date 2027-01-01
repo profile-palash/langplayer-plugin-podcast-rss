@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Podcast RSS add-on for LangPlayer (plugin type "podcast").
 
-A small built-in list of common podcasts (language learning first,
-then popular shows) that play with one tap, plus the user's own RSS
-feed from this add-on's settings. Channel search uses Apple
-Podcasts search -- no key for the user, no LangPlayer server key.
+Top podcasts from Apple Podcasts by default, Apple Podcasts
+channel search, plus the user's own RSS feed from this add-on's
+settings -- no key for the user, no LangPlayer server key, and no
+built-in channel list for LangPlayer to keep up to date.
 
 LangPlayer sends one JSON request on stdin and reads one JSON reply
 on stdout, then this program exits -- nothing stays running:
@@ -12,15 +12,16 @@ on stdout, then this program exits -- nothing stays running:
     {"action": "setup"}
     {"action": "feeds"}
     {"action": "search", "query": "history", "language": "en",
-     "feedId": "send7"}
+     "feedId": "found", "settings": {"feedUrl": "https://..."}}
     {"action": "search", "query": "", "feedId": "custom",
      "settings": {"feedUrl": "https://example.com/podcast.xml"}}
-    {"action": "resolve", "id": "episode-42", "feedId": "send7"}
+    {"action": "resolve", "id": "episode-42", "feedId": "found",
+     "settings": {"feedUrl": "https://..."}}
 
 "feeds" replies {"ok": true, "feeds": [{id, name, description,
-language, category}, ...]} -- the built-in list, no addresses.
-Search/resolve with a built-in "feedId" open that feed; "custom"
-(or no feedId, for older LangPlayer) opens the settings feed.
+language, category, feedUrl}, ...]} -- Apple top podcasts for the
+learning language's storefront (cached 6 hours). Search/resolve
+open the settings "feedUrl" ("found" channel or "custom" own feed).
 
 Search replies {"ok": true, "episodes": [episode, ...]}. An empty
 query lists only the latest 10 episodes (reading stops there, so a
@@ -95,49 +96,6 @@ _SUBTITLE_TYPES = {
     "text/x-srt": "srt",
 }
 
-# Built-in common podcasts: language learning first, then popular
-# shows. Every address was checked live (episodes list and play)
-# when added; a feed that stops answering just shows the plain
-# "could not open" message and the user can pick another. Audio is
-# streamed from the publisher, never copied or re-hosted.
-BUILTIN_FEEDS = [
-    {"id": "send7", "name": "Simple English News Daily",
-     "description": "Today's news in clear, simple English, 7 minutes.",
-     "language": "en", "category": "Learn English",
-     "feedUrl": "https://www.spreaker.com/show/4907677/episodes/feed"},
-    {"id": "lukes-english", "name": "Luke's English Podcast",
-     "description": "Fun British English lessons and stories.",
-     "language": "en", "category": "Learn English",
-     "feedUrl": "https://feeds.acast.com/public/shows/62b0ada25c7ea10012f541cb"},
-    {"id": "coffee-break-spanish", "name": "Coffee Break Spanish",
-     "description": "Short Spanish lessons, beginner to advanced.",
-     "language": "es", "category": "Learn Spanish",
-     "feedUrl": "https://feeds.acast.com/public/shows/985e7c00-8945-4e0d-a4da-b93049180ce1"},
-    {"id": "easy-german", "name": "Easy German",
-     "description": "German conversations with native speakers.",
-     "language": "de", "category": "Learn German",
-     "feedUrl": "https://proxyfeed.svmaudio.com/feeds/easygerman/feed.xml"},
-    {"id": "ted-talks-daily", "name": "TED Talks Daily",
-     "description": "Short talks on ideas, science and culture.",
-     "language": "en", "category": "Popular",
-     "feedUrl": "https://feeds.acast.com/public/shows/67587e77c705e441797aff96"},
-    {"id": "stuff-you-should-know", "name": "Stuff You Should Know",
-     "description": "How everyday things work, explained simply.",
-     "language": "en", "category": "Popular",
-     "feedUrl": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/a91018a4-ea4f-4130-bf55-ae270180c327/44710ecc-10bb-48d1-93c7-ae270180c33e/podcast.rss"},
-    {"id": "radiolab", "name": "Radiolab",
-     "description": "Science and curiosity stories.",
-     "language": "en", "category": "Popular",
-     "feedUrl": "https://feeds.simplecast.com/EmVW7VGp"},
-    {"id": "the-changelog", "name": "The Changelog",
-     "description": "Conversations with people who build software.",
-     "language": "en", "category": "Popular",
-     "feedUrl": "https://changelog.com/podcast/feed"},
-    {"id": "linux-unplugged", "name": "Linux Unplugged",
-     "description": "Linux news and discussion every week.",
-     "language": "en", "category": "Popular",
-     "feedUrl": "https://feeds.jupiterbroadcasting.com/lup"},
-]
 CUSTOM_FEED_ID = "custom"
 
 
@@ -175,19 +133,9 @@ def _https_url(value):
     return url
 
 
-def _builtin_feed(feed_id):
-    for feed in BUILTIN_FEEDS:
-        if feed["id"] == feed_id:
-            return feed
-    return None
-
-
 def _feed_url(settings, feed_id=""):
     if feed_id and feed_id not in (CUSTOM_FEED_ID, "found"):
-        feed = _builtin_feed(feed_id)
-        if feed is None:
-            raise PodcastError("That podcast is no longer in the list. Pick another.")
-        return feed["feedUrl"]
+        raise PodcastError("That podcast is no longer in the list. Pick another.")
     raw = settings.get("feedUrl")
     if not isinstance(raw, str) or not raw.strip():
         raise PodcastError(
@@ -449,11 +397,89 @@ def _feed_id(request):
     return raw.strip()[:64] if isinstance(raw, str) else ""
 
 
+# Learning language -> Apple storefront for its top-podcasts chart.
+_STOREFRONTS = {"en": "us", "es": "es", "de": "de", "fr": "fr",
+                "it": "it", "pt": "br", "ja": "ja", "ko": "kr",
+                "zh": "tw", "hi": "in", "bn": "bd", "ar": "sa",
+                "ru": "ru", "tr": "tr", "nl": "nl", "pl": "pl",
+                "sv": "se", "id": "id", "vi": "vn", "th": "th"}
+TOP_PODCASTS = 25
+
+
+def _apple_json(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as reply:
+        return json.loads(reply.read(1024 * 1024))
+
+
+def _top_cache_path():
+    return pathlib.Path(tempfile.gettempdir()) / "langplayer-podcast-top.json"
+
+
 def feeds(request):
-    return {"ok": True, "feeds": [
-        {key: feed[key] for key in ("id", "name", "description", "language", "category")}
-        for feed in BUILTIN_FEEDS
-    ]}
+    """Apple top podcasts (default channels), no key, cached 6 hours.
+
+    The chart itself has no RSS addresses, so one batch lookup turns
+    chart ids into feedUrls; episodes then play straight from RSS.
+    Offline/Apple down: empty list, LangPlayer still shows search
+    and the user's own feed.
+    """
+    language = _language(request)
+    store = _STOREFRONTS.get(language, "us")
+    try:
+        cached = json.loads(_top_cache_path().read_text(encoding="utf-8"))
+        if cached.get("store") == store and \
+                time.time() - float(cached.get("at", 0)) < 6 * 3600:
+            return {"ok": True, "feeds": cached.get("feeds") or []}
+    except Exception:
+        pass
+    try:
+        chart = _apple_json(
+            f"https://itunes.apple.com/{store}/rss/toppodcasts/"
+            f"limit={TOP_PODCASTS}/json")
+        entries = (chart.get("feed") or {}).get("entry") or []
+        if isinstance(entries, dict):
+            entries = [entries]
+        ids = []
+        for entry in entries:
+            pid = str(((entry.get("id") or {}).get("attributes") or {})
+                      .get("im:id") or "")
+            if pid.isdigit():
+                ids.append(pid)
+        if not ids:
+            return {"ok": True, "feeds": []}
+        lookup = _apple_json(
+            "https://itunes.apple.com/lookup?id=" + ",".join(ids)
+            + "&entity=podcast")
+    except Exception:
+        return {"ok": True, "feeds": []}
+    by_id = {}
+    for result in lookup.get("results") or []:
+        if isinstance(result, dict):
+            by_id[str(result.get("collectionId") or "")] = result
+    out, seen = [], set()
+    for pid in ids:  # keep chart order
+        result = by_id.get(pid) or {}
+        feed_url = _https_url(result.get("feedUrl") or "")
+        name = str(result.get("collectionName") or "").strip()[:80]
+        if not feed_url or not name or feed_url in seen:
+            continue
+        seen.add(feed_url)
+        out.append({"id": "found-" + hashlib.sha256(
+                        feed_url.encode()).hexdigest()[:16],
+                    "name": name,
+                    "description": str(result.get("artistName") or "").strip()[:80],
+                    "language": language,
+                    "category": str(result.get("primaryGenreName") or "").strip()[:40],
+                    "feedUrl": feed_url})
+    try:
+        _top_cache_path().write_text(json.dumps(
+            {"store": store, "at": time.time(), "feeds": out}),
+            encoding="utf-8")
+    except Exception:
+        pass
+    return {"ok": True, "feeds": out}
 
 
 def _search_cache_path():
