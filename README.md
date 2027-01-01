@@ -8,10 +8,8 @@ Linux Unplugged — or use **My own feed** with any RSS feed address
 from this add-on's settings. Episodes play with subtitles when the
 feed provides them.
 
-One feed is opened at a time. This add-on never searches a podcast
-directory and contacts no other service; audio streams from the
-publisher. A different podcast service would be its own separate
-add-on.
+One feed is opened at a time; audio streams from the publisher.
+Podcast search uses Apple Podcasts search — no key needed. A found podcast plays straight from its RSS feed.
 
 It is installed from inside LangPlayer under **Settings → Add-ons**;
 there is nothing to install by hand. Podcast entries only appear
@@ -25,7 +23,7 @@ while this add-on is installed and switched on.
 
 ## Privacy and safety
 
-Only the feed you pick is opened, to list and resolve its
+Podcast search sends only your search words to Apple Podcasts. Only the feed you pick is opened, to list and resolve its
 episodes; the episode audio and subtitles then load from the
 addresses in that feed. The feed, audio and subtitle addresses must
 all be `https://` — plain-HTTP or password-carrying addresses are

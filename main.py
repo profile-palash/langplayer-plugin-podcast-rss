@@ -3,8 +3,8 @@
 
 A small built-in list of common podcasts (language learning first,
 then popular shows) that play with one tap, plus the user's own RSS
-feed from this add-on's settings. One feed is opened at a time; it
-never searches a podcast directory or combines services.
+feed from this add-on's settings. Channel search uses Apple
+Podcasts search -- no key for the user, no LangPlayer server key.
 
 LangPlayer sends one JSON request on stdin and reads one JSON reply
 on stdout, then this program exits -- nothing stays running:
@@ -52,10 +52,12 @@ import gzip
 import hashlib
 import html
 import json
+import pathlib
 import re
 import sys
 import urllib.error
-import os
+import tempfile
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -454,49 +456,79 @@ def feeds(request):
     ]}
 
 
-def search_feeds(request):
-    """Search podcast channels via LangPlayer's server proxy.
+def _search_cache_path():
+    return pathlib.Path(tempfile.gettempdir()) / "langplayer-podcast-search.json"
 
-    The Podcast Index key/secret live only on the server (env
-    PODCASTINDEX_API_KEY / PODCASTINDEX_API_SECRET there); this
-    add-on never sees them. Core passes the proxy address in
-    settings.podcastSearchUrl. Without it, search is plainly
-    unavailable and the built-in list still works.
+
+def search_feeds(request):
+    """Search podcast channels through Apple Podcasts (iTunes Search).
+
+    No key for the user and no LangPlayer server key. Apple asks
+    for about 20 searches a minute at most: LangPlayer only
+    searches when the user presses Search/Enter (never per
+    keystroke), and results are cached on this computer for
+    5 minutes, so repeating a search does not call Apple again.
+    A found channel plays straight from its RSS feed address.
     """
     query = request.get("query")
     query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
     if not query:
         return feeds(request)
-    proxy = _settings(request).get("podcastSearchUrl") or os.environ.get(
-        "LANGPLAYER_PODCAST_SEARCH_URL", "")
-    proxy = _https_url(proxy) if isinstance(proxy, str) else ""
-    if not proxy:
-        raise PodcastError("Podcast search is not available yet. "
-                           "Pick a channel from the list.")
-    url = proxy + ("&" if "?" in proxy else "?") + urllib.parse.urlencode({"q": query})
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
-                                               "Accept": "application/json"})
+    cache_key = query.lower()
+    try:
+        cached = json.loads(_search_cache_path().read_text(encoding="utf-8"))
+        if cached.get("query") == cache_key and \
+                time.time() - float(cached.get("at", 0)) < 300:
+            return {"ok": True, "feeds": cached.get("feeds") or []}
+    except Exception:
+        pass
+    url = ("https://itunes.apple.com/search?"
+           + urllib.parse.urlencode({"term": query, "media": "podcast",
+                                     "entity": "podcast", "limit": 24}))
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as reply:
-            data = json.loads(reply.read(512 * 1024))
+            data = json.loads(reply.read(1024 * 1024))
+    except urllib.error.HTTPError as error:
+        if error.code == 429:
+            raise PodcastError(
+                "Podcast search is busy right now. Wait a moment "
+                "and try again.") from error
+        raise PodcastError(
+            "Podcast search could not be reached. Try again in a "
+            "moment.") from error
     except Exception as error:
-        raise PodcastError("Podcast search could not be reached. "
-                           "Try again in a moment.") from error
+        raise PodcastError(
+            "Podcast search could not be reached. Check your "
+            "internet and try again.") from error
     out = []
-    for feed in (data.get("feeds") or [])[:24]:
+    seen = set()
+    for feed in (data.get("results") or [])[:24]:
         if not isinstance(feed, dict):
             continue
-        feed_url = _https_url(feed.get("feedUrl") or feed.get("url") or "")
-        name = str(feed.get("name") or feed.get("title") or "").strip()[:80]
-        if not feed_url or not name:
+        feed_url = _https_url(feed.get("feedUrl") or "")
+        name = str(feed.get("collectionName")
+                   or feed.get("trackName") or "").strip()[:80]
+        if not feed_url or not name or feed_url in seen:
             continue
-        out.append({"id": "found", "name": name,
-                    "description": str(feed.get("description") or "").strip()[:200],
-                    "language": str(feed.get("language") or "").strip()[:8],
-                    "category": str(feed.get("category") or "").strip()[:40],
+        seen.add(feed_url)
+        artist = str(feed.get("artistName") or "").strip()[:80]
+        genre = str(feed.get("primaryGenreName") or "").strip()[:40]
+        out.append({"id": "found-" + hashlib.sha256(
+                        feed_url.encode()).hexdigest()[:16],
+                    "name": name,
+                    "description": artist,
+                    "language": "",
+                    "category": genre,
                     "feedUrl": feed_url})
+    try:
+        _search_cache_path().write_text(json.dumps(
+            {"query": cache_key, "at": time.time(), "feeds": out}),
+            encoding="utf-8")
+    except Exception:
+        pass
     return {"ok": True, "feeds": out}
-
 
 def search(request):
     query = request.get("query")

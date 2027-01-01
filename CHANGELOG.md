@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Podcast search now finds podcasts through Apple Podcasts —
+  no key needed. The common built-in list is still the default.
+
 - Culips Everyday English removed from the built-in list: its
   feed shows an error.
 
