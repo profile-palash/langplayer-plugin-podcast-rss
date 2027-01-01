@@ -51,19 +51,22 @@ on stdout:
 Feeds replies `{"ok": true, "feeds": [{id, name, description,
 language, category}, ...]}` — the built-in list, no addresses.
 Search replies `{"ok": true, "episodes": [episode, ...]}` — an
-empty query lists the feed's episodes as published, otherwise
-episodes whose title or description contain the query. Resolve
+empty query lists only the latest 10 episodes, otherwise episodes
+whose title or description contain the query (searched across the
+newest 500, up to 100 matches). Resolve
 replies `{"ok": true, "episode": episode}`. An episode is
 `{"id", "title", "description", "audioUrl", "subtitleUrl",
-"duration"}` with `duration` in seconds (0 when the feed omits it)
+"duration", "published"}` with `duration` in seconds (0 when the
+feed omits it), `published` as a `YYYY-MM-DD` date (empty when omitted)
 and `subtitleUrl` empty when the feed has no transcript. Failures
 reply `{"ok": false, "error": "<plain text>", "message": "<same>"}`.
 
 The feed is parsed as it downloads (gzip when the server offers
-it) and reading stops after the newest 500 items, so a
+it) and reading stops once enough episodes are in hand (10 for a
+plain listing) and never past the newest 500 items, so a
 long-running podcast's multi-megabyte archive feed still opens
-quickly. Caps: 32 MB read, 500 items scanned, 100 episodes
-returned, every field capped. Episodes without a safe HTTPS audio
+quickly. Caps: 32 MB read, 500 items scanned, 10 episodes listed /
+100 search matches returned, every field capped. Episodes without a safe HTTPS audio
 address are skipped. Only timed transcripts (WebVTT/SRT) become
 subtitles — an HTML/JSON transcript page is not handed to the
 player — and when a feed offers several languages, the one

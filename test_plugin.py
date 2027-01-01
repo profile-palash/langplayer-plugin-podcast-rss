@@ -28,6 +28,7 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <title>History of Tea</title>
       <description>&lt;p&gt;All about &lt;b&gt;tea&lt;/b&gt;.&lt;/p&gt;</description>
       <guid>episode-42</guid>
+      <pubDate>Fri, 01 Jan 2027 10:00:00 +0600</pubDate>
       <enclosure url="https://cdn.example.com/tea.mp3" type="audio/mpeg"/>
       <podcast:transcript url="https://cdn.example.com/tea/transcript" type="text/html"/>
       <podcast:transcript url="https://cdn.example.com/tea.srt" type="application/srt"/>
@@ -51,6 +52,7 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <title>History of Tea (again)</title>
       <description>Duplicate id must be skipped.</description>
       <guid>episode-42</guid>
+      <pubDate>Fri, 01 Jan 2027 10:00:00 +0600</pubDate>
       <enclosure url="https://cdn.example.com/tea2.mp3" type="audio/mpeg"/>
     </item>
   </channel>
@@ -98,6 +100,8 @@ class PodcastRssPluginTest(unittest.TestCase):
         self.assertEqual(tea["audioUrl"], "https://cdn.example.com/tea.mp3")
         self.assertEqual(tea["subtitleUrl"], "https://cdn.example.com/tea.srt")
         self.assertEqual(tea["duration"], 3723)
+        self.assertEqual(tea["published"], "2027-01-01")
+        self.assertEqual(reply["episodes"][1]["published"], "")
         coffee = reply["episodes"][1]
         self.assertEqual(coffee["id"], coffee["audioUrl"])  # no guid
         self.assertEqual(coffee["subtitleUrl"],
@@ -165,6 +169,20 @@ class PodcastRssPluginTest(unittest.TestCase):
             reply = plugin.search(
                 {"query": "", "settings": {"feedUrl": FEED_URL}}
             )
+        self.assertEqual(len(reply["episodes"]), plugin.LATEST_EPISODES)
+        self.assertEqual(reply["episodes"][0]["title"], "Ep 0")
+        self.assertEqual(reply["episodes"][-1]["title"], "Ep 9")
+        # Search still goes deep: an old episode is findable.
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(big)):
+            reply = plugin.search(
+                {"query": "Ep 499", "settings": {"feedUrl": FEED_URL}}
+            )
+        self.assertEqual([e["title"] for e in reply["episodes"]], ["Ep 499"])
+        # Search matches are capped at MAX_EPISODES.
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(big)):
+            reply = plugin.search(
+                {"query": "Ep ", "settings": {"feedUrl": FEED_URL}}
+            )
         self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
 
     def test_transcript_language_and_html_refused(self):
@@ -207,7 +225,7 @@ class PodcastRssPluginTest(unittest.TestCase):
             reply = plugin.search(
                 {"query": "", "settings": {"feedUrl": FEED_URL}}
             )
-        self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
+        self.assertEqual(len(reply["episodes"]), plugin.LATEST_EPISODES)
         self.assertEqual(reply["episodes"][0]["title"], "Ep 0")
         self.assertLess(sum(read), len(big))  # archive not downloaded
 

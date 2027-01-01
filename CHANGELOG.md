@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Opening a podcast now shows only the latest 10 episodes and
+  stops reading the feed there, so channels open faster. Search
+  still looks through the newest 500 episodes and returns up to
+  100 matches. Episodes now include their published date.
+
 ## 1.0.2 - 2027-01-01
 
 - Manifest-only update for LangPlayer's pluggable add-on core: this

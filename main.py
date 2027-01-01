@@ -22,13 +22,16 @@ language, category}, ...]} -- the built-in list, no addresses.
 Search/resolve with a built-in "feedId" open that feed; "custom"
 (or no feedId, for older LangPlayer) opens the settings feed.
 
-Search replies {"ok": true, "episodes": [episode, ...]} (an empty
-query lists the feed's episodes, newest first as published).
+Search replies {"ok": true, "episodes": [episode, ...]}. An empty
+query lists only the latest 10 episodes (reading stops there, so a
+channel opens fast); a query searches the newest 500 episodes and
+returns up to 100 matches.
 Resolve replies {"ok": true, "episode": episode}. An episode is:
 
     {"id": "...", "title": "...", "description": "...",
      "audioUrl": "https://...", "subtitleUrl": "https://..." or "",
-     "duration": 1234}          # seconds, 0 when the feed omits it
+     "duration": 1234,           # seconds, 0 when the feed omits it
+     "published": "2027-01-01"}  # date, "" when the feed omits it
 
 "language" (optional) is the language the user is learning; when a
 feed offers timed transcripts (WebVTT/SRT) in several languages, the
@@ -44,6 +47,7 @@ feeds declaring XML entities are refused. LangPlayer still
 validates the episode again before playing it.
 """
 
+import email.utils
 import gzip
 import hashlib
 import html
@@ -67,6 +71,7 @@ CHUNK_BYTES = 64 * 1024
 HEAD_BYTES = 64 * 1024
 MAX_ITEMS_SCANNED = 500
 MAX_EPISODES = 100
+LATEST_EPISODES = 10
 MAX_ID_CHARS = 200
 MAX_TITLE_CHARS = 300
 MAX_DESCRIPTION_CHARS = 2000
@@ -306,6 +311,17 @@ def _subtitle_url(item, language=""):
     return best_url
 
 
+def _published(item):
+    raw = _text(item.find("pubDate"), 100)
+    if not raw:
+        return ""
+    try:
+        when = email.utils.parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return ""
+    return when.date().isoformat() if when else ""
+
+
 def _episode(item, language=""):
     audio_url = ""
     for enclosure in item.findall("enclosure"):
@@ -334,15 +350,22 @@ def _episode(item, language=""):
         "audioUrl": audio_url,
         "subtitleUrl": _subtitle_url(item, language),
         "duration": _duration(item),
+        "published": _published(item),
     }
 
 
-def _episodes(settings, language="", feed_id=""):
+def _episodes(settings, language="", feed_id="", want=LATEST_EPISODES,
+              query=""):
     """Episodes from the feed, parsed as it downloads.
 
-    Reading stops once the newest MAX_ITEMS_SCANNED items are in
-    hand instead of downloading a whole multi-megabyte archive.
+    Reading stops as soon as `want` matching playable episodes are
+    in hand (latest 10 for a plain listing, up to 100 matches for a
+    search), and never scans past the newest MAX_ITEMS_SCANNED
+    items, instead of downloading a whole multi-megabyte archive.
+    Skipped items (no safe audio, duplicate id, no query match) do
+    not count towards `want`.
     """
+    needle = query.lower()
     parser = ET.XMLPullParser(events=("start", "end"))
     episodes = []
     seen = set()
@@ -360,8 +383,10 @@ def _episodes(settings, language="", feed_id=""):
                 element.clear()
                 if episode is not None and episode["id"] not in seen:
                     seen.add(episode["id"])
-                    episodes.append(episode)
-                if scanned >= MAX_ITEMS_SCANNED:
+                    if not needle or needle in episode["title"].lower() \
+                            or needle in episode["description"].lower():
+                        episodes.append(episode)
+                if scanned >= MAX_ITEMS_SCANNED or len(episodes) >= want:
                     return
 
     total = 0
@@ -389,9 +414,9 @@ def _episodes(settings, language="", feed_id=""):
                     raise PodcastError("That podcast feed is too large.")
                 parser.feed(chunk)
                 drain()
-                if scanned >= MAX_ITEMS_SCANNED:
+                if scanned >= MAX_ITEMS_SCANNED or len(episodes) >= want:
                     break
-            while scanned < MAX_ITEMS_SCANNED:
+            while scanned < MAX_ITEMS_SCANNED and len(episodes) < want:
                 chunk = stream.read(CHUNK_BYTES)
                 if not chunk:
                     parser.close()
@@ -435,16 +460,10 @@ def feeds(request):
 def search(request):
     query = request.get("query")
     query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
-    episodes = _episodes(_settings(request), _language(request), _feed_id(request))
-    if query:
-        needle = query.lower()
-        episodes = [
-            episode
-            for episode in episodes
-            if needle in episode["title"].lower()
-            or needle in episode["description"].lower()
-        ]
-    return {"ok": True, "episodes": episodes[:MAX_EPISODES]}
+    want = MAX_EPISODES if query else LATEST_EPISODES
+    episodes = _episodes(_settings(request), _language(request),
+                         _feed_id(request), want=want, query=query)
+    return {"ok": True, "episodes": episodes[:want]}
 
 
 def resolve(request):
@@ -452,7 +471,8 @@ def resolve(request):
     episode_id = episode_id.strip() if isinstance(episode_id, str) else ""
     if not episode_id or len(episode_id) > MAX_ID_CHARS:
         raise PodcastError("That episode is no longer available. Search again.")
-    for episode in _episodes(_settings(request), _language(request), _feed_id(request)):
+    for episode in _episodes(_settings(request), _language(request),
+                             _feed_id(request), want=MAX_ITEMS_SCANNED):
         if episode["id"] == episode_id:
             return {"ok": True, "episode": episode}
     raise PodcastError("That episode is no longer in the feed. Search again.")
