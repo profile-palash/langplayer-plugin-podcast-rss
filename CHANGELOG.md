@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 - 2027-01-02
 
 - Podcast search now finds podcasts through Apple Podcasts —
   no key needed. The common built-in list is still the default.

@@ -10,6 +10,7 @@ import io
 import urllib.error
 import json
 import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -303,7 +304,7 @@ class PodcastRssPluginTest(unittest.TestCase):
             seen["url"] = req.full_url
             return Reply()
         with mock.patch.object(plugin, "_search_cache_path",
-                               return_value=ROOT / "no-cache-test.json"), \
+                               return_value=Path(tempfile.mkdtemp()) / "cache.json"), \
              mock.patch.object(plugin.urllib.request, "urlopen", fake_open):
             reply = plugin.search_feeds({"query": "tea"})
         self.assertEqual([f["name"] for f in reply["feeds"]], ["Tea Talk"])
@@ -317,7 +318,7 @@ class PodcastRssPluginTest(unittest.TestCase):
         def denied(req, timeout=0):
             raise urllib.error.HTTPError(req.full_url, 429, "no", {}, None)
         with mock.patch.object(plugin, "_search_cache_path",
-                               return_value=ROOT / "no-cache-test-429.json"), \
+                               return_value=Path(tempfile.mkdtemp()) / "cache.json"), \
              mock.patch.object(plugin.urllib.request, "urlopen", denied):
             with self.assertRaises(plugin.PodcastError) as caught:
                 plugin.search_feeds({"query": "tea"})
