@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.3 - 2027-01-02
+
+- Podcast search now finds podcasts through Apple Podcasts —
+  no key needed. The common built-in list is still the default.
+
+- Culips Everyday English removed from the built-in list: its
+  feed shows an error.
+
+- Opening a podcast now shows only the latest 10 episodes and
+  stops reading the feed there, so channels open faster. Search
+  still looks through the newest 500 episodes and returns up to
+  100 matches. Episodes now include their published date.
+
 ## 1.0.2 - 2027-01-01
 
 - Manifest-only update for LangPlayer's pluggable add-on core: this

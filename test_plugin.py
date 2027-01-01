@@ -5,9 +5,12 @@ so the tests need no network. Address validation is also exercised
 through the real program on stdin/stdout.
 """
 
+import hashlib
 import io
+import urllib.error
 import json
 import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -28,6 +31,7 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <title>History of Tea</title>
       <description>&lt;p&gt;All about &lt;b&gt;tea&lt;/b&gt;.&lt;/p&gt;</description>
       <guid>episode-42</guid>
+      <pubDate>Fri, 01 Jan 2027 10:00:00 +0600</pubDate>
       <enclosure url="https://cdn.example.com/tea.mp3" type="audio/mpeg"/>
       <podcast:transcript url="https://cdn.example.com/tea/transcript" type="text/html"/>
       <podcast:transcript url="https://cdn.example.com/tea.srt" type="application/srt"/>
@@ -51,6 +55,7 @@ FAKE_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
       <title>History of Tea (again)</title>
       <description>Duplicate id must be skipped.</description>
       <guid>episode-42</guid>
+      <pubDate>Fri, 01 Jan 2027 10:00:00 +0600</pubDate>
       <enclosure url="https://cdn.example.com/tea2.mp3" type="audio/mpeg"/>
     </item>
   </channel>
@@ -98,6 +103,8 @@ class PodcastRssPluginTest(unittest.TestCase):
         self.assertEqual(tea["audioUrl"], "https://cdn.example.com/tea.mp3")
         self.assertEqual(tea["subtitleUrl"], "https://cdn.example.com/tea.srt")
         self.assertEqual(tea["duration"], 3723)
+        self.assertEqual(tea["published"], "2027-01-01")
+        self.assertEqual(reply["episodes"][1]["published"], "")
         coffee = reply["episodes"][1]
         self.assertEqual(coffee["id"], coffee["audioUrl"])  # no guid
         self.assertEqual(coffee["subtitleUrl"],
@@ -165,6 +172,20 @@ class PodcastRssPluginTest(unittest.TestCase):
             reply = plugin.search(
                 {"query": "", "settings": {"feedUrl": FEED_URL}}
             )
+        self.assertEqual(len(reply["episodes"]), plugin.LATEST_EPISODES)
+        self.assertEqual(reply["episodes"][0]["title"], "Ep 0")
+        self.assertEqual(reply["episodes"][-1]["title"], "Ep 9")
+        # Search still goes deep: an old episode is findable.
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(big)):
+            reply = plugin.search(
+                {"query": "Ep 499", "settings": {"feedUrl": FEED_URL}}
+            )
+        self.assertEqual([e["title"] for e in reply["episodes"]], ["Ep 499"])
+        # Search matches are capped at MAX_EPISODES.
+        with mock.patch.object(plugin, "_open_feed", side_effect=lambda url: io.BytesIO(big)):
+            reply = plugin.search(
+                {"query": "Ep ", "settings": {"feedUrl": FEED_URL}}
+            )
         self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
 
     def test_transcript_language_and_html_refused(self):
@@ -207,7 +228,7 @@ class PodcastRssPluginTest(unittest.TestCase):
             reply = plugin.search(
                 {"query": "", "settings": {"feedUrl": FEED_URL}}
             )
-        self.assertEqual(len(reply["episodes"]), plugin.MAX_EPISODES)
+        self.assertEqual(len(reply["episodes"]), plugin.LATEST_EPISODES)
         self.assertEqual(reply["episodes"][0]["title"], "Ep 0")
         self.assertLess(sum(read), len(big))  # archive not downloaded
 
@@ -264,6 +285,48 @@ class PodcastRssPluginTest(unittest.TestCase):
         # Unknown built-in id is a plain error, never a guessed address.
         reply = run_plugin({"action": "search", "query": "", "feedId": "nope"})
         self.assertFalse(reply["ok"])
+
+    def test_channel_search_apple_no_key(self):
+        seen = {}
+        class Reply:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def read(self, limit=-1):
+                return json.dumps({"results": [
+                    {"collectionName": "Tea Talk",
+                     "feedUrl": "https://example.com/tea.xml",
+                     "artistName": "Tea Team",
+                     "primaryGenreName": "Food"},
+                    {"collectionName": "Unsafe",
+                     "feedUrl": "http://example.com/x.xml"},
+                ]}).encode()
+        def fake_open(req, timeout=0):
+            seen["url"] = req.full_url
+            return Reply()
+        with mock.patch.object(plugin, "_search_cache_path",
+                               return_value=Path(tempfile.mkdtemp()) / "cache.json"), \
+             mock.patch.object(plugin.urllib.request, "urlopen", fake_open):
+            reply = plugin.search_feeds({"query": "tea"})
+        self.assertEqual([f["name"] for f in reply["feeds"]], ["Tea Talk"])
+        self.assertTrue(reply["feeds"][0]["id"].startswith("found-"))
+        self.assertEqual(reply["feeds"][0]["feedUrl"],
+                         "https://example.com/tea.xml")
+        self.assertIn("itunes.apple.com/search", seen["url"])
+        self.assertIn("media=podcast", seen["url"])
+
+    def test_channel_search_busy_plain_error(self):
+        def denied(req, timeout=0):
+            raise urllib.error.HTTPError(req.full_url, 429, "no", {}, None)
+        with mock.patch.object(plugin, "_search_cache_path",
+                               return_value=Path(tempfile.mkdtemp()) / "cache.json"), \
+             mock.patch.object(plugin.urllib.request, "urlopen", denied):
+            with self.assertRaises(plugin.PodcastError) as caught:
+                plugin.search_feeds({"query": "tea"})
+        self.assertIn("busy", str(caught.exception))
+        # Empty query = common built-in list, no network.
+        reply = run_plugin({"action": "searchFeeds", "query": ""})
+        self.assertTrue(reply["ok"])
+        self.assertGreaterEqual(len(reply["feeds"]), 8)
 
     def test_unknown_action(self):
         self.assertFalse(run_plugin({"action": "explode"})["ok"])
