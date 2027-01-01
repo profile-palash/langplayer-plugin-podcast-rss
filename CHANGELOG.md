@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.4 - 2027-01-02
 
 - Built-in common podcast list removed. Default channels are now
   Apple Podcasts top podcasts (by learning language), search
