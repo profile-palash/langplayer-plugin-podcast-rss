@@ -53,5 +53,12 @@
   "setup": true,
   "type": "podcast",
   "updateUrl": "https://raw.githubusercontent.com/profile-palash/langplayer-plugin-podcast-rss/main/latest.json",
-  "version": "1.0.5"
+  "version": "1.0.5",
+  "shortcuts": [
+    {
+      "key": "P",
+      "action": "openPodcasts",
+      "label": "Podcasts"
+    }
+  ]
 }
