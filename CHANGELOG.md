@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5 - 2027-01-02
+
+- Plain wording: the add-on name, settings labels and messages now use
+  simple everyday words. No behaviour change.
+
 ## 1.0.4 - 2027-01-02
 
 - Built-in common podcast list removed. Default channels are now

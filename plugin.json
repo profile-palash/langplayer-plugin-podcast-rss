@@ -53,5 +53,5 @@
   "setup": true,
   "type": "podcast",
   "updateUrl": "https://raw.githubusercontent.com/profile-palash/langplayer-plugin-podcast-rss/main/latest.json",
-  "version": "1.0.4"
+  "version": "1.0.5"
 }
