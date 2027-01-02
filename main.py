@@ -185,7 +185,7 @@ def _open_feed(url):
         raise
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         raise PodcastError(
-            "Could not open that podcast feed. Check the address and "
+            "Could not open that podcast. Check the link and "
             "your internet, then try again."
         ) from error
     if not _https_url(reply.geturl()):
@@ -318,12 +318,21 @@ def _episodes(settings, language="", feed_id="", want=LATEST_EPISODES,
     seen = set()
     scanned = 0
     saw_channel = False
+    channel_title = ""
+    in_channel = False
 
     def drain():
-        nonlocal scanned, saw_channel
+        nonlocal scanned, saw_channel, channel_title, in_channel
         for event, element in parser.read_events():
             if event == "start" and element.tag == "channel":
                 saw_channel = True
+                in_channel = True
+            elif event == "end" and element.tag == "title" and in_channel \
+                    and not channel_title:
+                # The podcast's own title, shown instead of its link.
+                channel_title = _text(element, MAX_TITLE_CHARS)
+            elif event == "start" and element.tag == "item":
+                in_channel = False
             elif event == "end" and element.tag == "item":
                 scanned += 1
                 episode = _episode(element, language)
@@ -354,11 +363,11 @@ def _episodes(settings, language="", feed_id="", want=LATEST_EPISODES,
                 head += chunk
             lowered = head[:HEAD_BYTES].lower()
             if b"<!doctype" in lowered or b"<!entity" in lowered:
-                raise PodcastError("That podcast feed could not be read safely.")
+                raise PodcastError("That podcast link could not be read safely.")
             for chunk in pending:
                 total += len(chunk)
                 if total > MAX_FEED_BYTES:
-                    raise PodcastError("That podcast feed is too large.")
+                    raise PodcastError("That podcast is too large to open.")
                 parser.feed(chunk)
                 drain()
                 if scanned >= MAX_ITEMS_SCANNED or len(episodes) >= want:
@@ -371,25 +380,25 @@ def _episodes(settings, language="", feed_id="", want=LATEST_EPISODES,
                     break
                 total += len(chunk)
                 if total > MAX_FEED_BYTES:
-                    raise PodcastError("That podcast feed is too large.")
+                    raise PodcastError("That podcast is too large to open.")
                 parser.feed(chunk)
                 drain()
     except PodcastError:
         raise
     except ET.ParseError as error:
         raise PodcastError(
-            "That address did not return a podcast feed LangPlayer can read."
+            "That link is not a podcast LangPlayer can open."
         ) from error
     except (urllib.error.URLError, TimeoutError, OSError, EOFError) as error:
         raise PodcastError(
-            "Could not open that podcast feed. Check the address and "
+            "Could not open that podcast. Check the link and "
             "your internet, then try again."
         ) from error
     if not saw_channel:
         raise PodcastError(
-            "That address did not return a podcast feed LangPlayer can read."
+            "That link is not a podcast LangPlayer can open."
         )
-    return episodes
+    return channel_title, episodes
 
 
 def _feed_id(request):
@@ -560,9 +569,11 @@ def search(request):
     query = request.get("query")
     query = query.strip()[:MAX_QUERY_CHARS] if isinstance(query, str) else ""
     want = MAX_EPISODES if query else LATEST_EPISODES
-    episodes = _episodes(_settings(request), _language(request),
-                         _feed_id(request), want=want, query=query)
-    return {"ok": True, "episodes": episodes[:want]}
+    channel_title, episodes = _episodes(
+        _settings(request), _language(request), _feed_id(request),
+        want=want, query=query)
+    return {"ok": True, "sourceTitle": channel_title,
+            "episodes": episodes[:want]}
 
 
 def resolve(request):
@@ -570,11 +581,12 @@ def resolve(request):
     episode_id = episode_id.strip() if isinstance(episode_id, str) else ""
     if not episode_id or len(episode_id) > MAX_ID_CHARS:
         raise PodcastError("That episode is no longer available. Search again.")
-    for episode in _episodes(_settings(request), _language(request),
-                             _feed_id(request), want=MAX_ITEMS_SCANNED):
+    _title, episodes = _episodes(_settings(request), _language(request),
+                                 _feed_id(request), want=MAX_ITEMS_SCANNED)
+    for episode in episodes:
         if episode["id"] == episode_id:
             return {"ok": True, "episode": episode}
-    raise PodcastError("That episode is no longer in the feed. Search again.")
+    raise PodcastError("That episode is no longer there. Search again.")
 
 
 def main():

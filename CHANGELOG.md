@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6 - 2027-01-02
+
+- Press P to open Podcasts, and P again to close it. The shortcut
+  is declared by this add-on; LangPlayer's built-in keys always win.
+- Your own podcast shows its real title, not link wording. The
+  setting is now "Your podcast link".
+
 ## 1.0.5 - 2027-01-02
 
 - Plain wording: the add-on name, settings labels and messages now use
