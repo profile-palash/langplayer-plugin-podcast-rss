@@ -16,7 +16,7 @@
     "file": "main.py",
     "type": "python"
   },
-  "help": "Common podcasts ready with one tap, plus your own RSS feed. Search finds podcasts through Apple Podcasts; no key needed.",
+  "help": "Common podcasts ready with one tap, plus your own podcast feed. Search finds podcasts through Apple Podcasts; no key needed.",
   "homepage": "https://github.com/profile-palash/langplayer-plugin-podcast-rss",
   "hostPatterns": [
     "*"
@@ -27,7 +27,7 @@
     "*"
   ],
   "manifestVersion": 2,
-  "name": "Podcast (RSS feed)",
+  "name": "Podcasts",
   "permissions": [
     "network"
   ],
