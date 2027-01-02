@@ -93,6 +93,7 @@ class PodcastRssPluginTest(unittest.TestCase):
     def test_search_lists_safe_episodes(self):
         reply = self.search()
         self.assertTrue(reply["ok"])
+        self.assertEqual(reply["sourceTitle"], "Example Podcast")
         self.assertEqual(
             [e["title"] for e in reply["episodes"]],
             ["History of Tea", "Coffee Basics"],
